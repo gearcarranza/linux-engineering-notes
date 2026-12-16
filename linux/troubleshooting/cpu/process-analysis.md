@@ -2,6 +2,12 @@
 
 > Guía de ingeniería, de los fundamentos del scheduler hasta el troubleshooting en producción, con `uptime`, `top`, `ps`, `mpstat`, `pidstat` y herramientas avanzadas. Cubre **RHEL y derivados** (Rocky, AlmaLinux, CentOS Stream, Oracle Linux, Fedora) y **Debian y derivados** (Ubuntu, Mint, Kali).
 
+![Linux](https://img.shields.io/badge/Linux-Performance-FCC624?logo=linux&logoColor=black)
+![RHEL](https://img.shields.io/badge/RHEL-8%20%7C%209%20%7C%2010-EE0000?logo=redhat&logoColor=white)
+![Debian](https://img.shields.io/badge/Debian-11%20%7C%2012%20%7C%2013-A81D33?logo=debian&logoColor=white)
+![Ubuntu](https://img.shields.io/badge/Ubuntu-22.04%20%7C%2024.04-E95420?logo=ubuntu&logoColor=white)
+![Nivel](https://img.shields.io/badge/Nivel-B%C3%A1sico%20a%20avanzado-blue)
+
 Parte de **linux-engineering-notes**, por Gerardo Arévalo Carranza.
 
 ---
@@ -157,6 +163,8 @@ El valor **nice** va de `-20` (más peso) a `19` (menos peso). No es un límite 
 | - | `%guest` | Tiempo ejecutando un CPU virtual |
 | - | `%gnice` | Guest con nice |
 
+> **Sobre `%nice`:** solo incluye tiempo de user space de tasks con nice **positivo** (1 a 19). Una task con nice negativo se contabiliza en `us` / `%usr`. Se puede comprobar con un loop fijado a un CPU: con `nice -n 10` sube `%nice` y con `sudo nice -n -10` sube `%usr`.
+
 > **Sobre `iowait`:** la documentación del kernel advierte que no es confiable. Puede disminuir en ciertas condiciones y, si otra task ocupa el CPU mientras hay I/O pendiente, la espera queda oculta. Un `wa` bajo **no descarta** un problema de I/O.
 
 ### 2.8 Utilización, saturación y errores
@@ -236,6 +244,8 @@ flowchart TD
 | `stress-ng` | `stress-ng` | `stress-ng` | `stress-ng` |
 | `htop` | `htop` (EPEL en varias versiones) | `htop` | `htop` |
 
+> Los nombres y la disponibilidad de los paquetes cambian entre versiones y repositorios. Verifica en tu release con `dnf info <paquete>` o `apt-cache policy <paquete>` antes de meterlos en automatización.
+
 ### 4.2 Instalación en RHEL y derivados
 
 ```bash
@@ -305,7 +315,8 @@ lscpu -e                       # topología por CPU lógico
 systemd-detect-virt            # none, kvm, vmware, microsoft, docker...
 cat /etc/os-release            # distribución y versión
 uname -r                       # kernel
-stat -fc %T /sys/fs/cgroup     # cgroup2fs = v2, tmpfs = v1 o híbrido
+stat -fc %T /sys/fs/cgroup     # cgroup2fs = v2 unificado, tmpfs = v1 o híbrido
+findmnt -t cgroup,cgroup2      # qué hay montado realmente: stat no distingue v1 de híbrido
 ```
 
 | Pregunta | Por qué importa |
@@ -359,7 +370,18 @@ El load average es un promedio exponencialmente amortiguado del número de tasks
 
 ### 6.4 Interpretación
 
-Normaliza siempre por CPUs lógicos:
+Normaliza por la **capacidad efectiva del ámbito que estás evaluando**. En un host o VM sin restricciones, esa capacidad suele coincidir con `nproc`, pero no siempre:
+
+| Escenario | Qué pasa | Denominador o métrica adecuada |
+|---|---|---|
+| Host o VM sin restricciones | Load y `nproc` hablan del mismo conjunto de CPUs | `nproc` |
+| Shell o proceso con CPU affinity | `nproc` baja, pero el load sigue siendo de todo el sistema | CPUs online del sistema: `getconf _NPROCESSORS_ONLN` |
+| Contenedor con cpuset | `nproc` refleja el cpuset, `/proc/loadavg` normalmente muestra el load del host | No dividir uno entre otro. Usar `cpu.pressure` del cgroup |
+| Contenedor con quota (`cpu.max`) | `nproc` puede mostrar muchos más CPUs de los que la quota permite usar | quota / period, más `nr_throttled` y `cpu.pressure` |
+
+> Los umbrales de load/CPU de esta sección son **orientativos, no reglas universales**. Y aunque conozcas la quota de un contenedor, el load del host no se convierte en una métrica de saturación de ese contenedor: para eso está el PSI de su cgroup.
+
+Para un host sin restricciones:
 
 ```bash
 awk -v n="$(nproc)" '{printf "load/CPU  1m=%.2f  5m=%.2f  15m=%.2f\n", $1/n, $2/n, $3/n}' /proc/loadavg
@@ -463,7 +485,7 @@ MiB Swap:   4096.0 total,   4090.0 free,      6.0 used.   9612.7 avail Mem
 | `wa` alto | Posible cuello de I/O | `iostat -xz 1`, `pidstat -d 1` |
 | `si` alto | Red u otras softirqs | `mpstat -I SCPU -P ALL 1` |
 | `hi` alto | Dispositivo o driver | `/proc/interrupts` |
-| `st` sobre 5-10% | Contención en el hypervisor | Métricas de virtualización |
+| `st` sostenido y superior al baseline | Posible contención en el hypervisor o el proveedor cloud. No hay un valor mínimo "seguro": importa el impacto en la app | Métricas de virtualización, latencia de la app |
 | `id` alto y app lenta | Un core saturado, throttling, locks, dependencia externa | `mpstat -P ALL 1`, PSI, `cpu.stat` |
 | `zombie` creciendo | Padre que no hace `wait()` | `ps -eo pid,ppid,stat,cmd` |
 
@@ -476,6 +498,19 @@ top -b -d 2 -n 2 -w 200 | awk '/^top -/{n++} n==2' | head -35
 # Los 10 threads más costosos de un proceso
 top -b -H -d 2 -n 2 -p <PID> -w 200 | awk '/^top -/{n++} n==2' | head -17
 ```
+
+### 7.6 %CPU por proceso vs. %CPU global
+
+Son porcentajes con denominadores distintos. En una máquina de 8 CPUs lógicos, con un proceso de 4 threads ocupados al máximo y nada más corriendo:
+
+| Dónde lo lees | Valor | Denominador |
+|---|---|---|
+| Fila del proceso en `top` (Irix mode, default) | 400% | Un CPU lógico |
+| Cada thread en `top -H` | ~100% | Un CPU lógico |
+| Fila del proceso tras presionar `I` (Solaris mode) | 50% | Los 8 CPUs |
+| Línea `%Cpu(s)` del header | ~50% ocupado | Los 8 CPUs |
+
+Por lo tanto, `400%` no significa que el servidor esté saturado, y un header en `50%` no significa que la app tenga margen: si la app solo puede usar 4 threads, ya llegó a su techo.
 
 ---
 
@@ -656,7 +691,7 @@ pidstat -urd -h -p <PID> 1          # CPU + memoria + I/O en una línea
 |---|---|
 | `%usr` alto | Está calculando en user space |
 | `%system` alto | Está pidiendo mucho trabajo al kernel |
-| `%wait` alto | **Quiere correr y no le dan CPU** |
+| `%wait` alto | **Tiempo esperando CPU** estando lista para correr. No es espera de I/O y no tiene relación con `%iowait` |
 | `CPU` cambia seguido | Migraciones entre CPUs |
 | `cswch/s` alto | Se bloquea seguido: I/O o locks |
 | `nvcswch/s` alto | La desalojan seguido: competencia por CPU |
@@ -668,6 +703,34 @@ pidstat -urd -h -p <PID> 1          # CPU + memoria + I/O en una línea
 ```bash
 S_TIME_FORMAT=ISO pidstat -u -t -p <PID> 5 60 | tee "pidstat_<PID>_$(date +%F_%H%M).log"
 ```
+
+### 10.5 Ejemplo: relacionar %wait, threads y saturación
+
+Escenario ilustrativo: VM de 2 CPUs y una app con 4 workers que quieren CPU todo el tiempo.
+
+```bash
+pidstat -u -t -p <PID> 5 1
+cat /proc/pressure/cpu
+vmstat 1 5
+```
+
+```text
+     TGID       TID    %usr %system  %guest   %wait    %CPU   CPU  Command
+    28471         -  196.00    3.00    0.00    ...    199.00     0  app
+        -     28473   49.00    1.00    0.00   49.00   50.00     0  |__worker-1
+        -     28474   49.00    1.00    0.00   50.00   50.00     1  |__worker-2
+        -     28475   49.00    0.50    0.00   50.00   49.50     0  |__worker-3
+        -     28476   49.00    0.50    0.00   49.00   49.50     1  |__worker-4
+```
+
+Cómo se lee:
+
+1. **El proceso usa ~200%**, que es toda la capacidad de una máquina de 2 CPUs.
+2. **Cada thread usa ~50%.** Visto de forma aislada parece poco.
+3. **Cada thread pasa ~50% en `%wait`.** La otra mitad del tiempo estaba listo para correr y no tenía CPU.
+4. **Confirmación:** `r` en `vmstat` se mantiene alrededor de 4 o más y PSI `some` de CPU está alto.
+
+Conclusión: los threads no son "ligeros", están **compitiendo**. Subir el número de workers empeoraría la situación. Si esos mismos threads mostraran 50% de CPU con `%wait` cercano a 0, la hipótesis sería otra: I/O, locks o falta de trabajo.
 
 ---
 
@@ -786,9 +849,20 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 | Campo | Significado |
 |---|---|
 | `some` | % del tiempo en que al menos algunas tasks estuvieron detenidas por el recurso |
-| `full` | % del tiempo en que todas las tasks no idle estuvieron detenidas a la vez. Para CPU a nivel sistema no está definido |
+| `full` | % del tiempo en que todas las tasks no idle del ámbito medido estuvieron detenidas a la vez. Su lectura depende del ámbito, ver abajo |
 | `avg10`, `avg60`, `avg300` | Promedios sobre 10, 60 y 300 segundos |
 | `total` | Tiempo acumulado en microsegundos |
+
+### PSI global vs. PSI por cgroup
+
+| | Global | Por cgroup (v2) |
+|---|---|---|
+| Ruta | `/proc/pressure/cpu` | `/sys/fs/cgroup/<ruta>/cpu.pressure` |
+| Ámbito | Todo el sistema | Solo las tasks de ese cgroup y sus descendientes |
+| `some` para CPU | Hubo tasks del sistema esperando CPU | Hubo tasks del grupo esperando CPU |
+| `full` para CPU | **No está definido.** Desde Linux 5.13 se reporta en cero por compatibilidad: no lo interpretes | **Sí es significativo:** ninguna task no idle del grupo pudo avanzar, por ejemplo por competencia con otros grupos o por su quota |
+
+Un PSI global bajo no descarta que un servicio específico esté bajo presión. Si investigas un servicio, lee el `cpu.pressure` de su cgroup.
 
 ```bash
 # Comparar los tres recursos de un vistazo
@@ -815,7 +889,12 @@ El grupo recibe una **quota** de tiempo por cada **period**. Si la agota, sus th
 | Tiempo frenado | `throttled_usec` (µs) | `throttled_time` (ns) |
 | Presión del grupo | `cpu.pressure` | No disponible de la misma forma |
 
-RHEL 8 usa v1 por default. RHEL 9 y 10, Debian 11+ y Ubuntu 22.04+ usan v2 por default. Verifica siempre con `stat -fc %T /sys/fs/cgroup`.
+Como referencia general, RHEL 8 suele arrancar en v1, mientras que RHEL 9 y 10, Debian 11+ y Ubuntu 22.04+ suelen arrancar en v2. **No lo des por hecho:** depende de la distribución, la versión, la versión de systemd, los parámetros de arranque y, en cloud o Kubernetes, de la imagen. Verifica en el host que estás diagnosticando:
+
+```bash
+stat -fc %T /sys/fs/cgroup     # cgroup2fs = v2 unificado; tmpfs = v1 o híbrido
+findmnt -t cgroup,cgroup2
+```
 
 ### 14.3 Medir el throttling
 
@@ -833,6 +912,10 @@ read -r p2 t2 < <(awk '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2} END{print
 awk -v p=$((p2-p1)) -v t=$((t2-t1)) \
   'BEGIN {if (p>0) printf "%.1f%% de periodos frenados\n", 100*t/p; else print "sin periodos en la muestra"}'
 ```
+
+> **Qué mide y qué no:** este indicador es la proporción de periodos *afectados* por throttling. No es el porcentaje de tiempo frenado ni el CPU que se dejó de recibir, así que dos servicios con el mismo valor pueden tener impactos muy distintos. Para estudiar la duración del freno, mide también el delta de `throttled_usec` (v2, microsegundos) o `throttled_time` (v1, nanosegundos) y correlaciónalo con la latencia.
+
+Rangos **heurísticos**, para priorizar la investigación. No son umbrales oficiales del kernel:
 
 | % de periodos frenados | Lectura orientativa |
 |---|---|
@@ -859,6 +942,54 @@ docker stats --no-stream
 docker top <contenedor>
 kubectl top pods -A --sort-by=cpu        # requiere metrics-server
 ```
+
+### 14.6 Caso práctico: servicio Java con throttling
+
+**Síntoma:** `payments.service` (nombre de ejemplo) tiene picos de latencia p99. El host está al 30% de CPU.
+
+**1. Ubicar el cgroup del proceso (v2)**
+
+```bash
+PID=$(systemctl show payments.service -p MainPID --value)
+CG=/sys/fs/cgroup$(awk -F: '$1=="0"{print $3}' "/proc/$PID/cgroup")
+cat "$CG/cpu.max"
+```
+
+```text
+200000 100000      # 200 ms de CPU por cada 100 ms: el equivalente a 2 CPUs
+```
+
+**2. Medir el freno durante 30 segundos**
+
+```bash
+snap() { awk '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2} END{print p+0, t+0}' "$CG/cpu.stat"; }
+read -r p1 t1 < <(snap); sleep 30; read -r p2 t2 < <(snap)
+awk -v p=$((p2-p1)) -v t=$((t2-t1)) 'BEGIN{if (p>0) printf "%.1f%% de periodos frenados\n", 100*t/p; else print "sin periodos"}'
+cat "$CG/cpu.pressure"
+```
+
+```text
+41.3% de periodos frenados
+```
+
+**3. Ver qué está gastando la quota**
+
+```bash
+pidstat -t -p "$PID" 1 10
+```
+
+Con 16 threads activos a la vez, una quota de 200 ms se puede agotar en unos 12.5 ms de reloj. El servicio queda frenado el resto del periodo, unos 87 ms, aunque el promedio de CPU se vea moderado.
+
+**4. Distinguir quién la consume**
+
+- Threads de la aplicación: tráfico, un endpoint costoso o un loop. Sigue con [17.5](#175-stacks-por-lenguaje).
+- Threads `GC Thread#N` o `G1 ...`: revisa GC logs, heap y número de GC threads.
+- Threads `C1` / `C2 CompilerThread`: compilación JIT, típica después de un restart.
+- Verifica cuántos CPUs cree tener la JVM: `jcmd <PID> VM.info`. Pools y GC se dimensionan con ese valor.
+
+**5. Actuar y verificar**
+
+Según la causa: corregir el código, ajustar pools o GC threads, evaluar `-XX:ActiveProcessorCount=<N>` o subir `CPUQuota`. Aplica un cambio a la vez y repite el paso 2. El éxito se demuestra con **menos periodos frenados y mejor p99**, no solo con uno de los dos.
 
 ---
 
@@ -940,6 +1071,8 @@ sudo timeout -s INT 15 strace -c -f -p <PID>   # resumen de syscalls por 15 s
 
 ### 17.4 eBPF
 
+> BCC y bpftrace requieren soporte en el kernel (eBPF y, según la herramienta, BTF o kernel headers), privilegios (root o capabilities como `CAP_BPF` y `CAP_PERFMON`) y versiones compatibles. Secure Boot con kernel lockdown o un contenedor sin privilegios pueden bloquearlos. Pruébalos antes de necesitarlos en un incidente.
+
 ```bash
 # Procesos de vida corta
 sudo execsnoop-bpfcc                         # Debian / Ubuntu
@@ -955,16 +1088,48 @@ sudo bpftrace -e 'tracepoint:sched:sched_switch { @[comm] = count(); }'
 
 ### 17.5 Stacks por lenguaje
 
-```bash
-# Java: del thread caliente al stack trace
-top -H -p <PID>                               # obtener el TID, ej. 28473
-printf '0x%x\n' 28473                         # 0x6f39
-jstack <PID> | grep -A 30 'nid=0x6f39'        # en JDK recientes el nid puede salir en decimal
+#### Java: del thread caliente al stack trace
 
-# Python (requiere py-spy)
+`top -H` muestra el TID en **decimal**. El campo `nid` de `jstack` identifica ese mismo thread nativo, pero su representación puede variar según la implementación y la versión de la JVM. **Revisa el formato en tu thread dump antes de convertir.**
+
+| Formato en el dump | Ejemplo para el TID 28473 |
+|---|---|
+| Hexadecimal, habitual en muchos dumps de HotSpot | `nid=0x6f39` |
+| Decimal, observado por ejemplo en OpenJDK 21 | `nid=28473` |
+
+Conversión: `printf '0x%x\n' 28473` devuelve `0x6f39`, y `printf '%d\n' 0x6f39` devuelve `28473`. El siguiente comando busca ambos formatos:
+
+```bash
+PID=<PID>
+top -H -p "$PID"                 # identifica el TID caliente
+TID=28473                        # reemplaza por el TID observado
+HEX=$(printf '0x%x' "$TID")
+
+# jstack debe ejecutarse con el mismo usuario que la JVM
+sudo -u <usuario_jvm> jstack "$PID" | grep -E -A 30 "nid=($HEX|$TID)([^0-9a-fx]|$)"
+```
+
+> Si la JVM corre en un contenedor, el TID del host y el del contenedor son distintos. La equivalencia está en la línea `NSpid` de `/proc/<PID>/task/<TID_host>/status`.
+
+> `jstack` requiere que la JVM llegue a un punto donde pueda volcar los stacks. Toma 3 o más dumps separados por unos segundos: uno solo no demuestra que un thread esté en loop.
+
+#### Python (requiere py-spy)
+
+```bash
 sudo py-spy top --pid <PID>
 sudo py-spy dump --pid <PID>
 ```
+
+### 17.6 Cuándo usar perf, strace o eBPF
+
+| Pregunta | Herramienta | Cómo observa | Impacto en producción |
+|---|---|---|---|
+| ¿En qué funciones se va el CPU? | `perf record`, `perf top` | Muestreo | Generalmente bajo a 49-99 Hz. Sube con la frecuencia, los stacks y el número de CPUs |
+| ¿Qué syscalls hace y cuáles fallan? | `strace` | ptrace: detiene al proceso en cada syscall | **Alto.** Puede frenar la app de forma drástica. Último recurso y con ventana corta |
+| ¿Quién crea procesos efímeros? | `execsnoop` (eBPF) | Evento por cada `exec` | Bajo, salvo tasas de eventos muy altas |
+| ¿Cuánto esperan las tasks por CPU? | `runqlat` (eBPF) | Eventos del scheduler | Bajo a medio. Puede ser notable con muchos context switches |
+
+Regla práctica: empieza por contadores (`pidstat`, PSI), sigue con muestreo (`perf`), usa eBPF para una pregunta concreta y deja `strace` para cuando lo anterior no alcance.
 
 ---
 
@@ -1006,7 +1171,7 @@ nohup sar -o "$HOME/incidente_$(date +%F_%H%M).sar" 5 720 >/dev/null 2>&1 &
 
 ```mermaid
 flowchart TD
-    A[El servidor o la app están lentos] --> B{¿Load mayor que nproc?}
+    A[El servidor o la app están lentos] --> B{¿Load mayor que la capacidad efectiva?}
 
     B -->|Sí| C{¿Idle bajo en top?}
     B -->|No| D{¿Algún CPU al 100% en mpstat -P ALL?}
@@ -1171,7 +1336,8 @@ rpm -V <paquete>
 
 # Debian y derivados
 dpkg -S <ruta>
-sudo apt install debsums && sudo debsums -s <paquete>
+sudo apt install debsums
+sudo debsums -s <paquete>
 ```
 
 > Un `(deleted)` por sí solo no implica compromiso: es normal después de actualizar un paquete sin reiniciar el servicio.
@@ -1234,38 +1400,124 @@ TuneD administra perfiles persistentes. `tuna` permite ajustar prioridad de thre
 
 ## 23. Script de triage
 
-Captura de evidencia de solo lectura, tarda alrededor de 40 segundos. Guardar como `cpu-triage.sh` y ejecutar con `sudo bash cpu-triage.sh`.
+Captura de evidencia en alrededor de 45 segundos. Guardar como `cpu-triage.sh`.
+
+```bash
+sudo bash cpu-triage.sh                # ps sin argumentos (default)
+sudo SHOW_ARGS=1 bash cpu-triage.sh    # ps con command lines completas
+sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh   # solo ese subárbol
+```
+
+**Alcance y límites**
+
+- No modifica la configuración del sistema. Sí escribe un log en `/tmp`, legible solo por quien lo ejecuta, y genera una carga pequeña mientras muestrea.
+- Hay límites por comando (20 s), por snapshot de cgroups (8 s, incluye recorrido y lectura) y un presupuesto para la captura (120 s), ajustables con `MAX_SECS`, `SNAP_SECS` y `TOTAL_SECS`. Aun así, en un host con I/O colgado un proceso en estado `D` puede no responder a señales.
+- El recorrido de `cpu.stat` está **orientado a cgroup v2**. En v1 o en modo híbrido es best-effort y no debe considerarse cobertura completa: que no reporte throttling no lo descarta.
+- El throttling se mide en una ventana de 10 segundos, hasta 6 niveles de profundidad por default. "No se detectaron incrementos" **no equivale** a "no hay throttling": el freno puede ser intermitente, el grupo puede haber desaparecido o no haber sido legible.
+- El output puede contener información sensible (hostname, usuarios, `dmesg` y, con `SHOW_ARGS=1`, credenciales en command lines). Revísalo antes de adjuntarlo a un ticket, en especial en entornos bajo PCI DSS.
+- **No está validado para producción.** Antes de incorporarlo a un runbook, ejecútalo en RHEL y Debian, con cgroup v1 y v2, y compara sus resultados.
 
 ```bash
 #!/usr/bin/env bash
-# cpu-triage.sh v2 - captura de evidencia de CPU (solo lectura, ~40 s)
-# Uso: sudo bash cpu-triage.sh
+# cpu-triage.sh v4 - captura de evidencia de CPU (~45 s)
+# No modifica la configuracion del sistema. Solo escribe su log en /tmp (modo 600).
+#
+# Uso: sudo bash cpu-triage.sh                # ps sin argumentos (default)
+#      sudo SHOW_ARGS=1 bash cpu-triage.sh    # ps con command lines completas
+#      sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh
 export LC_ALL=C
 umask 077
 OUT="$(mktemp "/tmp/cpu-triage_$(date +%F_%H%M%S).XXXXXX")" || exit 1
 
+# Los argumentos pueden contener credenciales: se incluyen solo si se piden.
+CMD_COL='comm'
+[[ ${SHOW_ARGS:-0} == 1 ]] && CMD_COL=args
+
+CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
+CGROUP_SCOPE="${CGROUP_SCOPE:-$CGROUP_ROOT}"   # acota a un subarbol si no necesitas todo
+CGROUP_DEPTH="${CGROUP_DEPTH:-6}"              # profundidad maxima del recorrido
+MAX_SECS="${MAX_SECS:-20}"     # limite por comando
+SNAP_SECS="${SNAP_SECS:-8}"    # limite por snapshot de cgroups (find + lectura de archivos)
+TOTAL_SECS="${TOTAL_SECS:-120}" # presupuesto de toda la captura
+
+# Segundos que puede usar el siguiente paso: min(limite pedido, presupuesto restante).
+budget() {
+  local left=$(( TOTAL_SECS - SECONDS ))
+  (( left > $1 )) && left=$1
+  echo "$left"
+}
+
 section() { printf '\n===== %s =====\n' "$1"; }
-run() { section "$1"; bash -o pipefail -c "$1" 2>&1 || echo "[sin datos o comando no disponible]"; }
+run() {
+  section "$1"
+  local t; t=$(budget "$MAX_SECS")
+  if (( t <= 0 )); then echo "[omitido: se agoto el presupuesto de ${TOTAL_SECS}s]"; return; fi
+  timeout -k 5 "$t" bash -o pipefail -c "$1" 2>&1
+  local rc=$?
+  case $rc in
+    0)       ;;
+    124|137) echo "[timeout: el comando supero ${t}s o fue terminado]" ;;
+    *)       echo "[exit $rc: sin datos, sin permisos o comando no disponible]" ;;
+  esac
+}
+
+vmstat_cmd() {
+  if vmstat -y 1 1 >/dev/null 2>&1; then
+    echo 'vmstat -y 1 5'
+  else
+    # sin -y: la linea 3 es el promedio desde el boot, se descarta
+    echo "vmstat 1 6 | awk 'NR!=3'"
+  fi
+}
 
 throttle_snapshot() {
-  find /sys/fs/cgroup -name cpu.stat -type f 2>/dev/null | while read -r f; do
-    awk -v f="$f" '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2}
-                   END{if (p!="") print f, p, t+0}' "$f" 2>/dev/null
-  done
+  # El timeout cubre el pipeline completo: recorrido y lectura de cada cpu.stat.
+  local t; t=$(budget "$SNAP_SECS")
+  (( t > 0 )) || return 124
+  timeout -k 2 "$t" bash -c '
+    find "$1/" -maxdepth "$2" -name cpu.stat -type f 2>/dev/null |
+    while read -r f; do
+      awk -v f="$f" '\''$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2}
+        END{if (p!="") print f, p, t+0}'\'' "$f" 2>/dev/null
+    done
+    exit 0
+  ' _ "$CGROUP_SCOPE" "$CGROUP_DEPTH"
 }
 
 throttle_delta() {
-  section 'cgroups con throttling en los ultimos 10 s'
-  local before after
-  before="$(throttle_snapshot)"
+  section 'cgroups con throttling (ventana de 10 s)'
+  if [[ -f $CGROUP_ROOT/cgroup.controllers ]]; then
+    echo 'alcance: cgroup v2'
+  else
+    echo 'AVISO: no se detecto cgroup v2 unificado (posible v1 o modo hibrido).'
+    echo 'Esta seccion esta orientada a v2; lo siguiente es best-effort.'
+  fi
+  echo "ruta: $CGROUP_SCOPE (profundidad maxima: $CGROUP_DEPTH)"
+  if (( $(budget 999) < 12 )); then
+    echo "[omitido: no queda presupuesto suficiente de los ${TOTAL_SECS}s]"
+    return
+  fi
+  local before after incomplete=0
+  before="$(throttle_snapshot)" || incomplete=1
   sleep 10
-  after="$(throttle_snapshot)"
+  after="$(throttle_snapshot)" || incomplete=1
+  if (( incomplete )); then
+    echo '[captura incompleta: se alcanzo el limite de tiempo. Sin conclusion sobre throttling.'
+    echo ' Acota el recorrido con CGROUP_SCOPE o CGROUP_DEPTH.]'
+    return
+  fi
   awk 'NF!=3 {next}
        NR==FNR {p[$1]=$2; t[$1]=$3; next}
-       ($1 in p) && $3>t[$1] && $2>p[$1] {
-         printf "%6.1f%% de periodos frenados  %s\n", 100*($3-t[$1])/($2-p[$1]), $1; n++
+       ($1 in p) {
+         seen++
+         if ($3>t[$1] && $2>p[$1]) {
+           printf "%6.1f%% de periodos frenados  %s\n", 100*($3-t[$1])/($2-p[$1]), $1; n++
+         }
        }
-       END {if (!n) print "ninguno detectado"}' \
+       END {
+         if (!seen) print "No hubo cgroups legibles para comparar. Sin conclusion sobre throttling."
+         else if (!n) print "No se detectaron incrementos de throttling en los cgroups legibles durante esta muestra."
+       }' \
       <(printf '%s\n' "$before") <(printf '%s\n' "$after")
 }
 
@@ -1293,15 +1545,16 @@ thermal() {
   run 'date; hostname; uname -r; nproc'
   run 'uptime; cat /proc/loadavg'
   run 'cat /proc/pressure/cpu'
+  run 'cat /proc/pressure/io'
   run 'dmesg -T | tail -30'
-  run "vmstat 1 6 | awk 'NR!=3'"
-  run "top -b -d 2 -n 2 -w 200 | awk '/^top -/{n++} n==2' | head -35"
+  run "$(vmstat_cmd)"
+  run "top -b -d 2 -n 2 -w 200 | awk '/^top -/{n++} n==2' | awk 'NR<=35'"
   run 'mpstat -P ALL 1 5'
   run 'mpstat -I SCPU -P ALL 1 2'
   run 'pidstat -u 1 5'
   run 'pidstat -w 1 3'
-  run 'ps -eo pid,ppid,user,stat,ni,psr,%cpu,%mem,etime,time,args --sort=-%cpu | head -20'
-  run "ps -eo state,pid,user,wchan:32,args | awk '\$1 ~ /^D/'"
+  run "ps -eo pid,ppid,user,stat,ni,psr,%cpu,%mem,etime,time,$CMD_COL --sort=-%cpu | awk 'NR<=20'"
+  run "ps -eo state,pid,user,wchan:32,$CMD_COL | awk '\$1 ~ /^D/'"
   forks_rate
   throttle_delta
   thermal
@@ -1310,13 +1563,18 @@ thermal() {
 printf '\nEvidencia: %s\n' "$OUT"
 ```
 
-> El output incluye command lines, que pueden contener passwords o tokens. Sanitízalo antes de adjuntarlo a un ticket, en especial en entornos bajo PCI DSS.
-
 ---
 
 ## 24. Laboratorios
 
 > Solo en una VM de pruebas. Provoca la falla en una terminal, diagnostica en otra y abre la solución hasta tener tu respuesta.
+
+**Antes de empezar**
+
+- Usa una VM desechable con límites de CPU, memoria y disco, idealmente 2 a 4 vCPU y un snapshot previo.
+- Ten una segunda sesión abierta para poder detener la prueba: `pkill stress-ng`.
+- Una VM sin límites puede degradar al host físico o a otras VMs. Nunca en infraestructura compartida o productiva.
+- El lab 5 escribe en disco: confirma el espacio libre y acota el tamaño con `--hdd-bytes` (por ejemplo, `--hdd-bytes 256M`).
 
 ### Lab 1: un core saturado
 
