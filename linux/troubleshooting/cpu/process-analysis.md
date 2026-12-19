@@ -10,6 +10,8 @@
 
 Parte de **linux-engineering-notes**, por Gerardo Arévalo Carranza.
 
+> **Versión con comandos comentados.** Mismo contenido que `process-analysis.md`. Cada caja de comandos lleva un título y un comentario con `#` que explica qué hace cada comando.
+
 ---
 
 ## Índice
@@ -133,8 +135,12 @@ El scheduler decide qué task corre, en qué CPU y por cuánto tiempo.
 | `SCHED_DEADLINE` | Real time por deadline | runtime, deadline, period |
 
 ```bash
-chrt -p <PID>     # política y prioridad de un proceso
-chrt -m           # rangos soportados
+# === Título: Política de scheduling de un proceso ===
+
+# Muestra la política (SCHED_OTHER, FIFO, RR...) y la prioridad de un PID
+chrt -p <PID>
+# Lista los rangos de prioridad que soporta cada política en este kernel
+chrt -m
 ```
 
 ### 2.5 Nice y prioridad
@@ -249,8 +255,13 @@ flowchart TD
 ### 4.2 Instalación en RHEL y derivados
 
 ```bash
+# === Título: Instalar herramientas de análisis en RHEL y derivados ===
+
+# Instala procps-ng (ps, top), sysstat (mpstat, pidstat, sar), perf, strace,
+# herramientas eBPF (bcc-tools, bpftrace), kernel-tools (turbostat), sensores y psmisc
 sudo dnf install -y procps-ng sysstat perf strace bcc-tools bpftrace \
                     kernel-tools lm_sensors psmisc
+# Habilita y arranca ahora la recolección histórica de sysstat (la que lee sar)
 sudo systemctl enable --now sysstat
 ```
 
@@ -259,7 +270,12 @@ sudo systemctl enable --now sysstat
 ### 4.3 Instalación en Debian
 
 ```bash
+# === Título: Instalar herramientas de análisis en Debian ===
+
+# Actualiza el índice de paquetes disponibles
 sudo apt update
+# Instala procps, sysstat, perf (linux-perf), strace, eBPF (bpfcc-tools, bpftrace),
+# herramientas de frecuencia (linux-cpupower), sensores, psmisc, stress-ng (labs) y htop
 sudo apt install -y procps sysstat linux-perf strace bpfcc-tools bpftrace \
                     linux-cpupower lm-sensors psmisc stress-ng htop
 ```
@@ -267,7 +283,11 @@ sudo apt install -y procps sysstat linux-perf strace bpfcc-tools bpftrace \
 ### 4.4 Instalación en Ubuntu
 
 ```bash
+# === Título: Instalar herramientas de análisis en Ubuntu ===
+
+# Actualiza el índice de paquetes disponibles
 sudo apt update
+# Instala las mismas herramientas; perf y turbostat vienen en linux-tools del kernel en uso
 sudo apt install -y procps sysstat "linux-tools-$(uname -r)" strace bpfcc-tools \
                     bpftrace lm-sensors psmisc stress-ng htop
 ```
@@ -277,15 +297,24 @@ sudo apt install -y procps sysstat "linux-tools-$(uname -r)" strace bpfcc-tools 
 En Debian y Ubuntu, sysstat puede venir instalado pero **sin recolectar**:
 
 ```bash
+# === Título: Activar la recolección de sysstat en Debian y Ubuntu ===
+
+# Cambia ENABLED=... por ENABLED="true" para que el paquete recolecte datos
 sudo sed -i 's/^ENABLED=.*/ENABLED="true"/' /etc/default/sysstat
+# Habilita el servicio al arranque y lo inicia ahora
 sudo systemctl enable --now sysstat
 ```
 
 Verificación en cualquier familia:
 
 ```bash
+# === Título: Verificar que sysstat está recolectando datos ===
+
+# Estado del servicio de sysstat
 systemctl status sysstat
+# Confirma que existe el timer que dispara la recolección periódica
 systemctl list-timers | grep -i sysstat
+# Muestra el uso de CPU del día; si hay filas con hora, ya hay datos
 sar -u
 ```
 
@@ -294,11 +323,16 @@ sar -u
 Si `/proc/pressure/cpu` no existe o no se puede leer, el kernel puede tener PSI deshabilitado por default. Requiere reboot.
 
 ```bash
+# === Título: Activar PSI (Pressure Stall Information) en el kernel ===
+
 # RHEL y derivados
+# Agrega el parámetro psi=1 a todos los kernels instalados (requiere reboot)
 sudo grubby --update-kernel=ALL --args="psi=1"
 
 # Debian / Ubuntu: agregar psi=1 a GRUB_CMDLINE_LINUX en /etc/default/grub
+# Abre el archivo de GRUB con el editor configurado
 sudoedit /etc/default/grub
+# Regenera la configuración de GRUB con el cambio (requiere reboot)
 sudo update-grub
 ```
 
@@ -309,14 +343,24 @@ sudo update-grub
 Antes de interpretar cualquier porcentaje, hay que saber sobre qué máquina se está parado.
 
 ```bash
-nproc                          # CPUs lógicos disponibles
-lscpu                          # modelo, sockets, cores, threads, caches, NUMA
-lscpu -e                       # topología por CPU lógico
-systemd-detect-virt            # none, kvm, vmware, microsoft, docker...
-cat /etc/os-release            # distribución y versión
-uname -r                       # kernel
-stat -fc %T /sys/fs/cgroup     # cgroup2fs = v2 unificado, tmpfs = v1 o híbrido
-findmnt -t cgroup,cgroup2      # qué hay montado realmente: stat no distingue v1 de híbrido
+# === Título: Reconocimiento del hardware y del entorno ===
+
+# CPUs lógicos disponibles para el proceso actual (denominador del load average)
+nproc
+# Modelo, sockets, cores, threads, caches y NUMA
+lscpu
+# Topología por CPU lógico: a qué core, socket y nodo pertenece cada uno
+lscpu -e
+# Detecta si corre en una VM o contenedor (none, kvm, vmware, microsoft, docker...)
+systemd-detect-virt
+# Distribución y versión
+cat /etc/os-release
+# Versión del kernel
+uname -r
+# Tipo de cgroup: cgroup2fs = v2 unificado, tmpfs = v1 o híbrido
+stat -fc %T /sys/fs/cgroup
+# Qué hay montado realmente (stat no distingue v1 de híbrido)
+findmnt -t cgroup,cgroup2
 ```
 
 | Pregunta | Por qué importa |
@@ -334,11 +378,18 @@ findmnt -t cgroup,cgroup2      # qué hay montado realmente: stat no distingue v
 ### 6.1 Uso
 
 ```bash
-uptime          # hora, uptime, usuarios, load
-uptime -p       # uptime legible
-uptime -s       # fecha y hora del último boot
+# === Título: uptime y load average ===
+
+# Hora, tiempo encendido, usuarios y load average de 1, 5 y 15 min
+uptime
+# Tiempo encendido en formato legible
+uptime -p
+# Fecha y hora del último arranque
+uptime -s
+# Load average crudo, tasks runnable/totales y último PID creado
 cat /proc/loadavg
-w               # load + quién está conectado y qué ejecuta
+# Load + quién está conectado y qué ejecuta
+w
 ```
 
 ### 6.2 Anatomía
@@ -384,6 +435,9 @@ Normaliza por la **capacidad efectiva del ámbito que estás evaluando**. En un 
 Para un host sin restricciones:
 
 ```bash
+# === Título: Load average normalizado por CPU ===
+
+# Divide los tres promedios entre nproc para obtener load por CPU lógico
 awk -v n="$(nproc)" '{printf "load/CPU  1m=%.2f  5m=%.2f  15m=%.2f\n", $1/n, $2/n, $3/n}' /proc/loadavg
 ```
 
@@ -404,10 +458,14 @@ awk -v n="$(nproc)" '{printf "load/CPU  1m=%.2f  5m=%.2f  15m=%.2f\n", $1/n, $2/
 ### 6.5 Práctica
 
 ```bash
+# === Título: Observar y desglosar el load average ===
+
 # Observar la evolución
+# Repite cat /proc/loadavg cada 2 s para ver la tendencia
 watch -n 2 cat /proc/loadavg
 
 # Contar quién compone el load en este momento, por estado
+# Cuenta threads en R (runnable) y D (espera no interrumpible), que son los que suman al load
 ps -eLo state= | awk '$1 ~ /^[RD]/ {c[substr($1,1,1)]++} END {for (s in c) print s, c[s]}'
 ```
 
@@ -418,15 +476,26 @@ ps -eLo state= | awk '$1 ~ /^[RD]/ {c[substr($1,1,1)]++} END {for (s in c) print
 ### 7.1 Invocación
 
 ```bash
-top                              # interactivo
-top -o %CPU                      # ordenado por CPU
-top -o %MEM                      # ordenado por memoria
-top -d 1                         # refresco cada segundo
-top -p 1234,5678                 # PIDs específicos
-top -u nginx                     # por usuario
-top -H -p 1234                   # threads de un proceso
-top -c                           # command line completa
-top -b -n 2 -d 2 -w 200          # batch, dos muestras
+# === Título: Invocaciones habituales de top ===
+
+# Modo interactivo
+top
+# Ordenado por uso de CPU
+top -o %CPU
+# Ordenado por uso de memoria
+top -o %MEM
+# Refresco cada segundo
+top -d 1
+# Solo los PIDs indicados
+top -p 1234,5678
+# Solo los procesos de un usuario
+top -u nginx
+# Muestra los threads de un proceso
+top -H -p 1234
+# Muestra la command line completa
+top -c
+# Modo batch: 2 muestras con 2 s de intervalo, líneas de hasta 200 caracteres
+top -b -n 2 -d 2 -w 200
 ```
 
 > En modo batch, la primera iteración puede no representar el consumo actual. Toma al menos dos muestras y **lee la segunda**.
@@ -492,10 +561,14 @@ MiB Swap:   4096.0 total,   4090.0 free,      6.0 used.   9612.7 avail Mem
 ### 7.5 Práctica
 
 ```bash
+# === Título: Capturar evidencia con top en modo batch ===
+
 # Evidencia: solo la segunda muestra
+# Toma 2 muestras, descarta la primera (poco confiable) y muestra las 35 primeras líneas de la segunda
 top -b -d 2 -n 2 -w 200 | awk '/^top -/{n++} n==2' | head -35
 
 # Los 10 threads más costosos de un proceso
+# Igual, pero por thread (-H) de un PID: cabecera + 10 threads
 top -b -H -d 2 -n 2 -p <PID> -w 200 | awk '/^top -/{n++} n==2' | head -17
 ```
 
@@ -521,10 +594,16 @@ Por lo tanto, `400%` no significa que el servidor esté saturado, y un header en
 `ps` acepta tres estilos: UNIX (con guion), BSD (sin guion) y GNU (doble guion).
 
 ```bash
-ps -ef          # UNIX: todos, formato completo
-ps aux          # BSD: todos, con %CPU y %MEM
-ps -eLf         # incluye threads
-ps -ef --forest # árbol
+# === Título: Los tres estilos de ps ===
+
+# UNIX: todos los procesos, formato completo
+ps -ef
+# BSD: todos los procesos, con %CPU y %MEM
+ps aux
+# Incluye threads (LWP)
+ps -eLf
+# Árbol de procesos padre-hijo
+ps -ef --forest
 ```
 
 ### 8.2 La trampa del %CPU
@@ -557,45 +636,62 @@ El `%CPU` de `ps` es **tiempo de CPU usado / tiempo de vida del proceso**. Es un
 ### 8.4 Recetario
 
 ```bash
+# === Título: Recetario de ps ===
+
 # Top 15 por CPU
+# Procesos ordenados por %CPU (promedio de vida) con columnas útiles; 16 líneas = cabecera + 15
 ps -eo pid,ppid,user,stat,ni,psr,%cpu,%mem,etime,time,args --sort=-%cpu | head -16
 
 # Top 15 por CPU acumulado
+# Ordena por CPU total consumido desde que nació el proceso
 ps -eo pid,user,time,etime,args --sort=-time | head -16
 
 # Threads de un proceso
+# Un renglón por thread de un PID, con el CPU donde corrió (psr)
 ps -L -p <PID> -o pid,tid,psr,stat,%cpu,time,comm --sort=-%cpu
 
 # Procesos con más threads
+# Ordena por número de threads (nlwp)
 ps -eo pid,user,nlwp,comm --sort=-nlwp | head
 
 # Procesos en estado D y dónde esperan
+# Filtra los que están en espera no interrumpible y muestra la función del kernel donde esperan (wchan)
 ps -eo state,pid,user,wchan:32,args | awk '$1 ~ /^D/'
 
 # Zombies y su padre
+# Filtra los zombies (Z) e imprime su PPID, que es el proceso a corregir
 ps -eo pid,ppid,stat,user,args | awk '$3 ~ /^Z/'
 
 # Cuándo arrancó un proceso
+# Fecha de arranque (lstart) y tiempo de vida (etime) de un PID
 ps -p <PID> -o pid,lstart,etime,args
 
 # A qué unidad de systemd pertenece
+# Unidad de systemd y cgroup al que pertenece el PID
 ps -p <PID> -o pid,unit,cgroup
 
 # %CPU agregado por usuario (promedios de vida)
+# Suma el %CPU de cada usuario y ordena de mayor a menor
 ps -eo user:20,%cpu --no-headers \
   | awk '{c[$1]+=$2} END {for (u in c) printf "%-20s %7.1f%%\n", u, c[u]}' \
   | sort -k2 -nr
 
 # Procesos con política real time
+# Filtra los que usan SCHED_FIFO (FF) o SCHED_RR (RR)
 ps -eo pid,cls,rtprio,user,comm | awk '$2=="FF" || $2=="RR"'
 ```
 
 ### 8.5 Herramientas hermanas
 
 ```bash
-pgrep -a nginx        # PID y command line por nombre
-pstree -aps <PID>     # ancestros y argumentos
-pwdx <PID>            # directorio de trabajo
+# === Título: Herramientas hermanas de ps ===
+
+# PID y command line de los procesos cuyo nombre coincide
+pgrep -a nginx
+# Árbol de ancestros y descendientes de un PID, con argumentos
+pstree -aps <PID>
+# Directorio de trabajo actual del proceso
+pwdx <PID>
 ```
 
 ---
@@ -605,14 +701,24 @@ pwdx <PID>            # directorio de trabajo
 ### 9.1 Uso
 
 ```bash
-mpstat                       # promedio desde el boot
-mpstat 1 5                   # global, 5 muestras de 1 s
-mpstat -P ALL 1 5            # por CPU lógico
-mpstat -P 0,3 1              # CPUs específicos
-mpstat -I SUM -P ALL 1       # interrupciones totales
-mpstat -I SCPU -P ALL 1      # softirqs por tipo y CPU
-mpstat -N ALL 1              # por nodo NUMA
-mpstat -o JSON 1 3           # salida JSON
+# === Título: Uso de mpstat ===
+
+# Promedio de todos los CPUs desde el arranque
+mpstat
+# Global: 5 muestras de 1 s
+mpstat 1 5
+# Un renglón por CPU lógico, 5 muestras de 1 s
+mpstat -P ALL 1 5
+# Solo los CPUs 0 y 3, cada 1 s
+mpstat -P 0,3 1
+# Interrupciones totales por segundo, por CPU
+mpstat -I SUM -P ALL 1
+# Softirqs por tipo (NET_RX, TIMER, BLOCK...) y por CPU
+mpstat -I SCPU -P ALL 1
+# Estadísticas por nodo NUMA
+mpstat -N ALL 1
+# 3 muestras en formato JSON (para scripts o dashboards)
+mpstat -o JSON 1 3
 ```
 
 ### 9.2 Por qué el promedio miente
@@ -640,7 +746,10 @@ all   25.10   1.20     0.00   0.30    0.00  73.40   <- "todo bien"
 ### 9.4 Práctica
 
 ```bash
+# === Título: Detectar CPUs casi saturados con mpstat ===
+
 # CPUs con menos de 10% idle en el promedio de 5 s
+# Promedia 5 s por CPU y lista los que tienen %idle menor a 10 (LC_ALL=C fija el formato de salida)
 LC_ALL=C mpstat -P ALL 1 5 \
   | awk '/^Average/ && $2 ~ /^[0-9]+$/ && $NF < 10 {print "CPU " $2 " idle=" $NF "%"}'
 ```
@@ -669,15 +778,26 @@ LC_ALL=C mpstat -P ALL 1 5 \
 ### 10.2 Recetario
 
 ```bash
-pidstat 1                           # procesos activos
-pidstat -u -p <PID> 1               # CPU de un PID
-pidstat -t -p <PID> 1               # por thread
-pidstat -w -p <PID> 1               # context switches
-pidstat -wt -p <PID> 1              # context switches por thread
-pidstat -d 1                        # I/O por proceso
-pidstat -r -p <PID> 1               # page faults
-pidstat -u -l -C "java|nginx" 1     # por nombre
-pidstat -urd -h -p <PID> 1          # CPU + memoria + I/O en una línea
+# === Título: Recetario de pidstat ===
+
+# Procesos con actividad, cada 1 s
+pidstat 1
+# CPU de un PID
+pidstat -u -p <PID> 1
+# CPU desglosado por thread de un PID
+pidstat -t -p <PID> 1
+# Context switches voluntarios e involuntarios de un PID
+pidstat -w -p <PID> 1
+# Context switches por thread
+pidstat -wt -p <PID> 1
+# I/O de disco por proceso
+pidstat -d 1
+# Page faults y memoria de un PID
+pidstat -r -p <PID> 1
+# Procesos cuyo nombre coincide con java o nginx, con command line completa
+pidstat -u -l -C "java|nginx" 1
+# CPU + memoria + I/O de un PID en una sola línea por muestra (formato para parsear)
+pidstat -urd -h -p <PID> 1
 ```
 
 ### 10.3 Lectura
@@ -701,6 +821,9 @@ pidstat -urd -h -p <PID> 1          # CPU + memoria + I/O en una línea
 ### 10.4 Práctica: capturar un proceso durante 5 minutos
 
 ```bash
+# === Título: Capturar un proceso durante 5 minutos ===
+
+# 60 muestras de 5 s con hora ISO, por thread, mostradas en pantalla y guardadas en un log
 S_TIME_FORMAT=ISO pidstat -u -t -p <PID> 5 60 | tee "pidstat_<PID>_$(date +%F_%H%M).log"
 ```
 
@@ -709,8 +832,13 @@ S_TIME_FORMAT=ISO pidstat -u -t -p <PID> 5 60 | tee "pidstat_<PID>_$(date +%F_%H
 Escenario ilustrativo: VM de 2 CPUs y una app con 4 workers que quieren CPU todo el tiempo.
 
 ```bash
+# === Título: Relacionar %wait, threads y saturación ===
+
+# Una muestra de 5 s por thread: busca %wait alto en cada uno
 pidstat -u -t -p <PID> 5 1
+# Presión de CPU del sistema: ¿cuánto tiempo hubo tasks esperando?
 cat /proc/pressure/cpu
+# Confirma con la run queue (columna r) durante 5 s
 vmstat 1 5
 ```
 
@@ -739,8 +867,12 @@ Conclusión: los threads no son "ligeros", están **compitiendo**. Subir el núm
 ### 11.1 vmstat
 
 ```bash
-vmstat 1            # la primera línea es el promedio desde el boot
-vmstat -y 1 5       # versiones recientes de procps-ng: omite esa línea
+# === Título: vmstat ===
+
+# La primera línea es el promedio desde el boot
+vmstat 1
+# Versiones recientes de procps-ng: -y omite esa primera línea
+vmstat -y 1 5
 ```
 
 | Columna | Significado |
@@ -756,7 +888,11 @@ vmstat -y 1 5       # versiones recientes de procps-ng: omite esa línea
 Para confirmar o descartar que el problema es de disco:
 
 ```bash
-iostat -xz 1 5      # latencias (r_await, w_await), cola (aqu-sz), %util
+# === Título: iostat para confirmar o descartar disco ===
+
+# Estadísticas extendidas por dispositivo (-x), sin los que están inactivos (-z): latencias
+# (r_await, w_await), cola (aqu-sz) y %util; 5 muestras de 1 s
+iostat -xz 1 5
 ```
 
 ### 11.3 free
@@ -764,15 +900,24 @@ iostat -xz 1 5      # latencias (r_await, w_await), cola (aqu-sz), %util
 Memory pressure se disfraza de problema de CPU (reclaim, `kswapd`, swapping):
 
 ```bash
+# === Título: Memoria y presión de memoria ===
+
+# Memoria total, usada, libre y disponible en formato legible
 free -h
+# PSI de memoria: tiempo perdido esperando memoria
 cat /proc/pressure/memory
 ```
 
 ### 11.4 dmesg y journalctl
 
 ```bash
+# === Título: Mensajes del kernel (dmesg y journalctl) ===
+
+# Últimos 50 mensajes del kernel con fecha legible
 sudo dmesg -T | tail -50
+# Mensajes del kernel de nivel warning o peor en la última hora
 sudo journalctl -k -p warning --since "1 hour ago"
+# Busca lockups, stalls de RCU, tasks colgadas, errores MCE y eventos térmicos
 sudo journalctl -k | grep -Ei 'soft lockup|hard lockup|rcu.*stall|blocked for more than|mce|thermal'
 ```
 
@@ -786,9 +931,14 @@ sudo journalctl -k | grep -Ei 'soft lockup|hard lockup|rcu.*stall|blocked for mo
 ### 11.5 taskset, chrt, lsof
 
 ```bash
-taskset -cp <PID>       # CPUs permitidos
-chrt -p <PID>           # política de scheduling
-sudo lsof -p <PID>      # archivos y sockets abiertos
+# === Título: taskset, chrt y lsof ===
+
+# CPUs en los que el proceso tiene permitido correr (affinity)
+taskset -cp <PID>
+# Política y prioridad de scheduling
+chrt -p <PID>
+# Archivos y sockets abiertos por el proceso
+sudo lsof -p <PID>
 ```
 
 ---
@@ -818,12 +968,20 @@ Casi todas las herramientas anteriores son una vista formateada de estos archivo
 Un buen ejercicio para entender qué hace `top` por debajo:
 
 ```bash
+# === Título: Calcular el uso de CPU a mano desde /proc/stat ===
+
+# Primera lectura de los contadores acumulados (user nice system idle iowait irq softirq steal)
 read -r _ u1 n1 s1 i1 w1 q1 sq1 st1 _ < /proc/stat
+# Espera 2 s para tener un intervalo de medición
 sleep 2
+# Segunda lectura de los mismos contadores
 read -r _ u2 n2 s2 i2 w2 q2 sq2 st2 _ < /proc/stat
 
+# Delta de tiempo ocioso (idle + iowait)
 idle=$(( (i2 + w2) - (i1 + w1) ))
+# Delta de tiempo total de todos los estados
 total=$(( (u2+n2+s2+i2+w2+q2+sq2+st2) - (u1+n1+s1+i1+w1+q1+sq1+st1) ))
+# Porcentaje usado = (total - idle) / total
 echo "CPU usado: $(( 100 * (total - idle) / total ))%"
 ```
 
@@ -836,8 +994,13 @@ echo "CPU usado: $(( 100 * (total - idle) / total ))%"
 Disponible desde el kernel 4.20. Mide **cuánto tiempo se perdió esperando un recurso**, que es una señal de saturación mucho más directa que el load average.
 
 ```bash
+# === Título: Leer PSI (Pressure Stall Information) ===
+
+# Presión de CPU: líneas some y full con avg10, avg60, avg300 y total
 cat /proc/pressure/cpu
+# Presión de memoria
 cat /proc/pressure/memory
+# Presión de I/O
 cat /proc/pressure/io
 ```
 
@@ -865,7 +1028,10 @@ full avg10=0.00 avg60=0.00 avg300=0.00 total=0
 Un PSI global bajo no descarta que un servicio específico esté bajo presión. Si investigas un servicio, lee el `cpu.pressure` de su cgroup.
 
 ```bash
+# === Título: Comparar la presión de CPU, memoria e I/O ===
+
 # Comparar los tres recursos de un vistazo
+# Imprime solo la línea some de cada recurso
 for r in cpu memory io; do printf '%-7s ' "$r"; head -1 "/proc/pressure/$r"; done
 ```
 
@@ -892,7 +1058,11 @@ El grupo recibe una **quota** de tiempo por cada **period**. Si la agota, sus th
 Como referencia general, RHEL 8 suele arrancar en v1, mientras que RHEL 9 y 10, Debian 11+ y Ubuntu 22.04+ suelen arrancar en v2. **No lo des por hecho:** depende de la distribución, la versión, la versión de systemd, los parámetros de arranque y, en cloud o Kubernetes, de la imagen. Verifica en el host que estás diagnosticando:
 
 ```bash
-stat -fc %T /sys/fs/cgroup     # cgroup2fs = v2 unificado; tmpfs = v1 o híbrido
+# === Título: Detectar la versión de cgroup en uso ===
+
+# cgroup2fs = v2 unificado; tmpfs = v1 o híbrido
+stat -fc %T /sys/fs/cgroup
+# Lista lo que está montado realmente como cgroup v1 y/o v2
 findmnt -t cgroup,cgroup2
 ```
 
@@ -905,10 +1075,17 @@ Los contadores son acumulados, así que lo útil es el delta:
 ```
 
 ```bash
+# === Título: Medir el throttling de un servicio (cgroup v2) ===
+
+# Ruta del cpu.stat del servicio (reemplaza <servicio>)
 f=/sys/fs/cgroup/system.slice/<servicio>.service/cpu.stat
+# Primera foto: periodos transcurridos (p1) y periodos frenados (t1)
 read -r p1 t1 < <(awk '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2} END{print p+0, t+0}' "$f")
+# Ventana de medición de 10 s
 sleep 10
+# Segunda foto
 read -r p2 t2 < <(awk '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2} END{print p+0, t+0}' "$f")
+# Porcentaje de periodos frenados = delta throttled / delta periods x 100
 awk -v p=$((p2-p1)) -v t=$((t2-t1)) \
   'BEGIN {if (p>0) printf "%.1f%% de periodos frenados\n", 100*t/p; else print "sin periodos en la muestra"}'
 ```
@@ -927,20 +1104,33 @@ Rangos **heurísticos**, para priorizar la investigación. No son umbrales ofici
 ### 14.4 systemd
 
 ```bash
-systemd-cgtop                                   # top por unidad
+# === Título: systemd y recursos de CPU ===
+
+# Top de cgroups/unidades por consumo
+systemd-cgtop
+# Estado de la unidad
 systemctl status <servicio>
+# Quota, peso y CPU acumulado (en ns) configurados para la unidad
 systemctl show <servicio> -p CPUQuotaPerSecUSec -p CPUWeight -p CPUUsageNSec
+# Cambia la quota a 150% solo hasta el próximo reinicio (--runtime)
 sudo systemctl set-property --runtime <servicio> CPUQuota=150%
 ```
 
 ### 14.5 Contenedores
 
 ```bash
+# === Título: CPU en contenedores ===
+
+# Consumo de CPU y memoria por contenedor (podman), una sola lectura
 podman stats --no-stream
+# Procesos dentro de un contenedor (podman)
 podman top <contenedor>
+# Consumo por contenedor (docker), una sola lectura
 docker stats --no-stream
+# Procesos dentro de un contenedor (docker)
 docker top <contenedor>
-kubectl top pods -A --sort-by=cpu        # requiere metrics-server
+# Pods ordenados por CPU en todos los namespaces; requiere metrics-server
+kubectl top pods -A --sort-by=cpu
 ```
 
 ### 14.6 Caso práctico: servicio Java con throttling
@@ -950,8 +1140,13 @@ kubectl top pods -A --sort-by=cpu        # requiere metrics-server
 **1. Ubicar el cgroup del proceso (v2)**
 
 ```bash
+# === Título: Caso Java, paso 1: ubicar el cgroup y su límite ===
+
+# PID principal del servicio según systemd
 PID=$(systemctl show payments.service -p MainPID --value)
+# Ruta del cgroup v2 del proceso (campo 3 de la línea "0::")
 CG=/sys/fs/cgroup$(awk -F: '$1=="0"{print $3}' "/proc/$PID/cgroup")
+# Límite configurado: "quota period" en microsegundos
 cat "$CG/cpu.max"
 ```
 
@@ -962,9 +1157,15 @@ cat "$CG/cpu.max"
 **2. Medir el freno durante 30 segundos**
 
 ```bash
+# === Título: Caso Java, paso 2: medir el throttling durante 30 s ===
+
+# Función que lee periodos transcurridos y periodos frenados del cpu.stat
 snap() { awk '$1=="nr_periods"{p=$2} $1=="nr_throttled"{t=$2} END{print p+0, t+0}' "$CG/cpu.stat"; }
+# Foto inicial, espera 30 s y foto final
 read -r p1 t1 < <(snap); sleep 30; read -r p2 t2 < <(snap)
+# Porcentaje de periodos frenados en la ventana
 awk -v p=$((p2-p1)) -v t=$((t2-t1)) 'BEGIN{if (p>0) printf "%.1f%% de periodos frenados\n", 100*t/p; else print "sin periodos"}'
+# Presión de CPU del cgroup (some y full)
 cat "$CG/cpu.pressure"
 ```
 
@@ -975,6 +1176,9 @@ cat "$CG/cpu.pressure"
 **3. Ver qué está gastando la quota**
 
 ```bash
+# === Título: Caso Java, paso 3: ver qué threads gastan la quota ===
+
+# CPU por thread del proceso, 10 muestras de 1 s
 pidstat -t -p "$PID" 1 10
 ```
 
@@ -998,9 +1202,15 @@ Según la causa: corregir el código, ajustar pools o GC threads, evaluar `-XX:A
 Cuando hay demasiadas softirqs, el kernel delega parte del trabajo a los threads `ksoftirqd/N`, uno por CPU. Verlos arriba en `top` es la pista.
 
 ```bash
+# === Título: Softirqs e interrupciones por CPU ===
+
+# Softirqs por tipo (NET_RX, TIMER, BLOCK, RCU...) y por CPU, refresco cada 1 s
 mpstat -I SCPU -P ALL 1
+# Contadores de softirqs en vivo; -d resalta lo que cambia entre refrescos
 watch -d -n 1 cat /proc/softirqs
+# Contadores de interrupciones de hardware por CPU en vivo
 watch -d -n 1 cat /proc/interrupts
+# Estado del servicio que reparte las IRQs entre CPUs
 systemctl status irqbalance
 ```
 
@@ -1020,16 +1230,22 @@ systemctl status irqbalance
 En bare metal, "100% de CPU" no garantiza "100% del rendimiento". Si el procesador baja su frecuencia por temperatura o por política de energía, hace menos trabajo en el mismo tiempo.
 
 ```bash
+# === Título: Frecuencia y thermal throttling del CPU ===
+
 # Contadores térmicos (Intel, desde el boot)
+# Muestra cuántas veces el CPU redujo su frecuencia por temperatura (archivo: valor)
 grep . /sys/devices/system/cpu/cpu*/thermal_throttle/*_throttle_count
 
 # Frecuencia real, C-states y temperatura
+# Reporta frecuencia efectiva, estados de energía y temperatura cada 5 s
 sudo turbostat --interval 5
 
 # Sensores
+# Temperaturas y ventiladores leídos por lm-sensors
 sensors
 
 # Governor actual
+# Cuenta cuántos CPUs usan cada governor de frecuencia (performance, powersave...)
 cat /sys/devices/system/cpu/cpu*/cpufreq/scaling_governor | sort | uniq -c
 ```
 
@@ -1044,18 +1260,30 @@ Cuando ya sabes **quién** consume, toca averiguar **por qué**.
 ### 17.1 perf
 
 ```bash
-sudo perf stat -a -- sleep 10                         # resumen del sistema
-sudo perf stat -p <PID> -- sleep 10                   # resumen de un proceso
-sudo perf top -p <PID>                                # funciones en vivo
-sudo perf record -F 99 -g -p <PID> -- sleep 30        # muestreo con stacks
+# === Título: perf: del CPU al nivel de función ===
+
+# Resumen de contadores de todo el sistema durante 10 s (context switches, migraciones, ciclos)
+sudo perf stat -a -- sleep 10
+# Lo mismo, solo para un proceso
+sudo perf stat -p <PID> -- sleep 10
+# Funciones que más CPU consumen, en vivo
+sudo perf top -p <PID>
+# Muestrea 30 s a 99 Hz guardando los call stacks (-g)
+sudo perf record -F 99 -g -p <PID> -- sleep 30
+# Abre el reporte interactivo del muestreo guardado (perf.data)
 sudo perf report
 ```
 
 ### 17.2 Flame graphs
 
 ```bash
+# === Título: Generar un flame graph ===
+
+# Descarga las herramientas de Brendan Gregg
 git clone https://github.com/brendangregg/FlameGraph
+# Muestrea todo el sistema (-a) 30 s a 99 Hz con stacks
 sudo perf record -F 99 -a -g -- sleep 30
+# Convierte las muestras en un SVG interactivo (cpu.svg)
 sudo perf script | ./FlameGraph/stackcollapse-perf.pl | ./FlameGraph/flamegraph.pl > cpu.svg
 ```
 
@@ -1064,7 +1292,10 @@ Cómo leerlos: el **ancho** de cada caja es la proporción de muestras, el eje v
 ### 17.3 strace
 
 ```bash
-sudo timeout -s INT 15 strace -c -f -p <PID>   # resumen de syscalls por 15 s
+# === Título: strace: resumen de syscalls (alto impacto) ===
+
+# Cuenta syscalls y tiempo por syscall del proceso y sus threads durante 15 s; frena la app
+sudo timeout -s INT 15 strace -c -f -p <PID>
 ```
 
 > `strace` puede degradar fuertemente al proceso observado. En producción, úsalo con ventana corta y autorización.
@@ -1074,15 +1305,20 @@ sudo timeout -s INT 15 strace -c -f -p <PID>   # resumen de syscalls por 15 s
 > BCC y bpftrace requieren soporte en el kernel (eBPF y, según la herramienta, BTF o kernel headers), privilegios (root o capabilities como `CAP_BPF` y `CAP_PERFMON`) y versiones compatibles. Secure Boot con kernel lockdown o un contenedor sin privilegios pueden bloquearlos. Pruébalos antes de necesitarlos en un incidente.
 
 ```bash
+# === Título: eBPF: procesos efímeros, run queue y context switches ===
+
 # Procesos de vida corta
+# Muestra cada proceso nuevo (exec) que se lanza, incluso los que duran milisegundos
 sudo execsnoop-bpfcc                         # Debian / Ubuntu
 sudo /usr/share/bcc/tools/execsnoop          # RHEL y derivados
 
 # Latencia en la run queue
+# Histograma de cuánto esperan las tasks para obtener CPU: 1 reporte de 10 s
 sudo runqlat-bpfcc 10 1                      # Debian / Ubuntu
 sudo /usr/share/bcc/tools/runqlat 10 1       # RHEL y derivados
 
 # Context switches por proceso
+# Cuenta los context switches por nombre de proceso hasta que presiones Ctrl+C
 sudo bpftrace -e 'tracepoint:sched:sched_switch { @[comm] = count(); }'
 ```
 
@@ -1100,12 +1336,19 @@ sudo bpftrace -e 'tracepoint:sched:sched_switch { @[comm] = count(); }'
 Conversión: `printf '0x%x\n' 28473` devuelve `0x6f39`, y `printf '%d\n' 0x6f39` devuelve `28473`. El siguiente comando busca ambos formatos:
 
 ```bash
+# === Título: Java: del thread caliente al stack trace ===
+
+# PID de la JVM (reemplaza <PID>)
 PID=<PID>
-top -H -p "$PID"                 # identifica el TID caliente
-TID=28473                        # reemplaza por el TID observado
+# Identifica el TID caliente (en decimal) con el thread más consumidor
+top -H -p "$PID"
+# Reemplaza por el TID observado
+TID=28473
+# Convierte el TID a hexadecimal con prefijo 0x (formato habitual de nid)
 HEX=$(printf '0x%x' "$TID")
 
 # jstack debe ejecutarse con el mismo usuario que la JVM
+# Vuelca los stacks y busca el thread por nid en hexadecimal o decimal; 30 líneas de contexto
 sudo -u <usuario_jvm> jstack "$PID" | grep -E -A 30 "nid=($HEX|$TID)([^0-9a-fx]|$)"
 ```
 
@@ -1116,7 +1359,11 @@ sudo -u <usuario_jvm> jstack "$PID" | grep -E -A 30 "nid=($HEX|$TID)([^0-9a-fx]|
 #### Python (requiere py-spy)
 
 ```bash
+# === Título: Python: perfilar un proceso con py-spy ===
+
+# Vista tipo top de las funciones Python que más CPU usan
 sudo py-spy top --pid <PID>
+# Imprime el stack actual de cada thread, una sola vez
 sudo py-spy dump --pid <PID>
 ```
 
@@ -1147,13 +1394,22 @@ Regla práctica: empieza por contadores (`pidstat`, PSI), sigue con muestreo (`p
 ### 18.2 Recetario
 
 ```bash
-sar -u                                        # CPU de hoy
-sar -P ALL                                    # por CPU
-sar -q                                        # load y run queue
-sar -w                                        # creación de tasks y context switches
-sar -u -f /var/log/sa/sa15                    # día 15, RHEL
-sar -u -f /var/log/sysstat/sa15               # día 15, Debian
-sar -P ALL -s 02:30:00 -e 03:30:00 -f /var/log/sa/sa15   # ventana específica
+# === Título: Recetario de sar ===
+
+# CPU de hoy
+sar -u
+# CPU por cada CPU lógico
+sar -P ALL
+# Load average y longitud de la run queue
+sar -q
+# Creación de tasks y context switches por segundo
+sar -w
+# CPU del día 15, datos en RHEL
+sar -u -f /var/log/sa/sa15
+# CPU del día 15, datos en Debian / Ubuntu
+sar -u -f /var/log/sysstat/sa15
+# Por CPU, solo la ventana 02:30 a 03:30 del día 15
+sar -P ALL -s 02:30:00 -e 03:30:00 -f /var/log/sa/sa15
 ```
 
 ### 18.3 Resolución
@@ -1161,7 +1417,10 @@ sar -P ALL -s 02:30:00 -e 03:30:00 -f /var/log/sa/sa15   # ventana específica
 El intervalo de recolección suele ser de 10 minutos, así que un spike de 90 segundos se diluye en el promedio. Para un incidente recurrente, captura con mayor resolución:
 
 ```bash
+# === Título: Captura de sar con mayor resolución ===
+
 # 5 segundos por 1 hora
+# Graba 720 muestras cada 5 s (1 hora) en un archivo binario, en segundo plano y sin ruido en pantalla
 nohup sar -o "$HOME/incidente_$(date +%F_%H%M).sar" 5 720 >/dev/null 2>&1 &
 ```
 
@@ -1201,9 +1460,15 @@ flowchart TD
 ### 20.1 Un proceso consume todo el CPU
 
 ```bash
+# === Título: Playbook: un proceso consume todo el CPU ===
+
+# Procesos con más CPU durante 5 s, con command line completa
 pidstat -u -l 1 5
+# Quién es, quién lo lanzó, desde cuándo y a qué unidad pertenece
 ps -p <PID> -o pid,ppid,user,lstart,etime,unit,args
+# Qué threads lo consumen
 pidstat -t -p <PID> 1 5
+# En qué funciones se va el CPU, en vivo
 sudo perf top -p <PID>
 ```
 
@@ -1212,11 +1477,19 @@ Preguntas: ¿es esperado?, ¿desde cuándo?, ¿coincide con un deploy, cron o ti
 ### 20.2 Load alto con CPU libre
 
 ```bash
+# === Título: Playbook: load alto con CPU libre ===
+
+# Procesos en estado D y la función del kernel donde esperan
 ps -eo state,pid,user,wchan:32,args | awk '$1 ~ /^D/'
+# Presión de I/O del sistema
 cat /proc/pressure/io
+# Tasks bloqueadas (columna b) y actividad de I/O durante 5 s
 vmstat 1 5
+# Latencia y cola de los discos durante 5 s
 iostat -xz 1 5
+# Montajes NFS que podrían estar colgados
 findmnt -t nfs,nfs4
+# Mensajes de tasks bloqueadas por más de N segundos
 sudo dmesg -T | grep -i 'blocked for more than'
 ```
 
@@ -1225,23 +1498,37 @@ Causas típicas: NFS colgado, disco degradado, path de SAN caído. Matar el proc
 ### 20.3 `sy` alto y ningún PID culpable
 
 ```bash
+# === Título: Playbook: medir forks por segundo y ver quién los lanza ===
+
+# Lee el contador acumulado de procesos creados y espera 5 s
 a=$(awk '$1=="processes"{print $2}' /proc/stat); sleep 5
+# Lee de nuevo y calcula la tasa de creación por segundo
 b=$(awk '$1=="processes"{print $2}' /proc/stat); echo "$(((b-a)/5)) forks/s"
+# Muestra cada exec nuevo y quién lo lanza (en RHEL usa la ruta de bcc-tools)
 sudo execsnoop-bpfcc            # o la ruta de bcc-tools en RHEL
 ```
 
 Causas típicas: script en loop, healthcheck agresivo, servicio en crash loop.
 
 ```bash
+# === Título: Playbook: servicios en crash loop ===
+
+# Unidades de systemd que fallaron
 systemctl --failed
+# Busca en el journal los reinicios automáticos de los últimos 15 min
 sudo journalctl --since "15 min ago" | grep -i 'scheduled restart job'
 ```
 
 ### 20.4 Un solo core saturado
 
 ```bash
+# === Título: Playbook: un solo core saturado ===
+
+# Uso por CPU: ¿hay uno al 100%?
 mpstat -P ALL 1 5
+# Threads con más CPU y en qué CPU corren (psr)
 ps -eLo pid,tid,psr,%cpu,comm --sort=-%cpu | head
+# Affinity del proceso: ¿está fijado a ciertos CPUs?
 taskset -cp <PID>
 ```
 
@@ -1250,9 +1537,15 @@ Causas típicas: aplicación single-threaded, lock global, affinity mal configur
 ### 20.5 `ksoftirqd` alto
 
 ```bash
+# === Título: Playbook: ksoftirqd alto ===
+
+# Qué softirqs dominan y en qué CPU
 mpstat -I SCPU -P ALL 1 5
+# Contadores de softirqs en vivo, resaltando cambios
 watch -d -n 1 cat /proc/softirqs
+# Tráfico de red por interfaz durante 5 s
 sar -n DEV 1 5
+# Estado del servicio que reparte IRQs entre CPUs
 systemctl status irqbalance
 ```
 
@@ -1261,8 +1554,13 @@ Causas típicas: tormenta de paquetes, DDoS, IRQs de la NIC fijadas a un solo CP
 ### 20.6 `%steal` alto
 
 ```bash
+# === Título: Playbook: %steal alto ===
+
+# Confirma si corre en una VM y bajo qué hypervisor
 systemd-detect-virt
+# %steal por CPU durante 10 s
 mpstat -P ALL 1 10
+# Histórico del día para ver si el steal es sostenido
 sar -u
 ```
 
@@ -1271,7 +1569,11 @@ Causas típicas: overcommit en el hypervisor, noisy neighbor, créditos de CPU a
 ### 20.7 App lenta con el host libre
 
 ```bash
+# === Título: Playbook: app lenta con el host libre ===
+
+# cgroup al que pertenece el proceso
 cat /proc/<PID>/cgroup
+# Quota de CPU configurada en la unidad de systemd
 systemctl show <servicio> -p CPUQuotaPerSecUSec
 # medir Δnr_throttled / Δnr_periods: ver sección 14.3
 ```
@@ -1281,8 +1583,13 @@ Causas típicas: `CPUQuota` o `limits.cpu` demasiado bajos.
 ### 20.8 Zombies acumulándose
 
 ```bash
+# === Título: Playbook: zombies acumulándose ===
+
+# Lista los zombies y su PPID
 ps -eo pid,ppid,stat,user,args | awk '$3 ~ /^Z/'
+# Datos del padre: quién es y desde cuándo corre
 ps -p <PPID> -o pid,user,lstart,args
+# Árbol del padre para entender qué lo lanzó
 pstree -aps <PPID>
 ```
 
@@ -1291,9 +1598,15 @@ Un zombie ya está muerto, no se puede matar. Se corrige o reinicia al **padre**
 ### 20.9 Picos a la misma hora
 
 ```bash
+# === Título: Playbook: picos a la misma hora ===
+
+# Todos los timers de systemd, activos o no
 systemctl list-timers --all
+# Crontab de cada usuario del sistema, prefijado con su nombre
 for u in $(cut -d: -f1 /etc/passwd); do sudo crontab -l -u "$u" 2>/dev/null | sed "s/^/$u: /"; done
+# Cron del sistema (/etc/cron.* y /etc/crontab)
 ls -la /etc/cron.* /etc/crontab
+# CPU del día en la ventana del pico
 sar -u -s 02:30:00 -e 03:30:00
 ```
 
@@ -1316,27 +1629,43 @@ Un consumo de CPU inexplicable también puede ser un incidente de seguridad, por
 ### 21.2 Comandos de revisión
 
 ```bash
+# === Título: Seguridad: revisar un proceso sospechoso ===
+
+# PID a investigar
 PID=<PID>
+# Ruta real del ejecutable
 sudo readlink -f "/proc/$PID/exe"
+# Enlaces simbólicos del ejecutable y del directorio de trabajo
 sudo ls -la "/proc/$PID/exe" "/proc/$PID/cwd"
+# Command line completa (separada por NUL, se convierte a espacios)
 sudo tr '\0' ' ' < "/proc/$PID/cmdline"; echo
+# Conexiones de red del proceso
 sudo ss -tunap | grep "pid=$PID,"
+# Ancestros del proceso
 pstree -aps "$PID"
 
 # Procesos cuyo ejecutable fue borrado
+# Busca ejecutables marcados como (deleted)
 sudo ls -l /proc/[0-9]*/exe 2>/dev/null | grep '(deleted)'
 ```
 
 Verificación de integridad del binario contra el package manager:
 
 ```bash
+# === Título: Seguridad: verificar la integridad del binario ===
+
 # RHEL y derivados
+# Qué paquete instaló ese archivo
 rpm -qf <ruta>
+# Verifica el paquete contra su base de datos (archivos modificados)
 rpm -V <paquete>
 
 # Debian y derivados
+# Qué paquete instaló ese archivo
 dpkg -S <ruta>
+# Instala la herramienta de verificación
 sudo apt install debsums
+# Verifica los archivos del paquete y muestra solo los que cambiaron
 sudo debsums -s <paquete>
 ```
 
@@ -1370,27 +1699,44 @@ sudo debsums -s <paquete>
 **systemd, en cualquier familia:**
 
 ```bash
+# === Título: Crear un override persistente del servicio ===
+
+# Abre un editor para el drop-in (override.conf) de la unidad
 sudo systemctl edit <servicio>
 ```
 
 ```ini
+# === Título: Límites persistentes de CPU para el servicio (drop-in de systemd) ===
 [Service]
+# Tope de 200% = hasta 2 CPUs completos
 CPUQuota=200%
+# Peso relativo cuando hay competencia (el default es 100)
 CPUWeight=80
+# Nice por defecto del proceso (5 = prioridad algo menor)
 Nice=5
 ```
 
 ```bash
+# === Título: Aplicar el override del servicio ===
+
+# Recarga la configuración de systemd
 sudo systemctl daemon-reload
+# Reinicia el servicio para que tome los límites nuevos
 sudo systemctl restart <servicio>
 ```
 
 **TuneD y tuna, documentados por Red Hat:**
 
 ```bash
+# === Título: TuneD: perfiles persistentes ===
+
+# Perfil activo
 tuned-adm active
+# Perfil que TuneD recomienda para este sistema
 tuned-adm recommend
+# Perfiles disponibles
 tuned-adm list
+# Cambia al perfil indicado (solo con change aprobado)
 sudo tuned-adm profile throughput-performance
 ```
 
@@ -1403,9 +1749,14 @@ TuneD administra perfiles persistentes. `tuna` permite ajustar prioridad de thre
 Captura de evidencia en alrededor de 45 segundos. Guardar como `cpu-triage.sh`.
 
 ```bash
-sudo bash cpu-triage.sh                # ps sin argumentos (default)
-sudo SHOW_ARGS=1 bash cpu-triage.sh    # ps con command lines completas
-sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh   # solo ese subárbol
+# === Título: Cómo ejecutar el script de triage ===
+
+# Ejecución normal: ps muestra solo el nombre del comando (default)
+sudo bash cpu-triage.sh
+# Incluye la command line completa de cada proceso (puede contener credenciales)
+sudo SHOW_ARGS=1 bash cpu-triage.sh
+# Acota la medición de throttling al subárbol system.slice
+sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh
 ```
 
 **Alcance y límites**
@@ -1419,20 +1770,25 @@ sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh   # solo ese su
 
 ```bash
 #!/usr/bin/env bash
+# === Título: cpu-triage.sh v4, captura de evidencia de CPU ===
 # cpu-triage.sh v4 - captura de evidencia de CPU (~45 s)
 # No modifica la configuracion del sistema. Solo escribe su log en /tmp (modo 600).
 #
 # Uso: sudo bash cpu-triage.sh                # ps sin argumentos (default)
 #      sudo SHOW_ARGS=1 bash cpu-triage.sh    # ps con command lines completas
 #      sudo CGROUP_SCOPE=/sys/fs/cgroup/system.slice bash cpu-triage.sh
+# Fuerza el locale C: salida sin traducir y parseable igual en cualquier sistema
 export LC_ALL=C
+# El log que se cree solo será legible por quien ejecuta el script
 umask 077
+# Archivo de log único en /tmp; si mktemp falla, el script termina
 OUT="$(mktemp "/tmp/cpu-triage_$(date +%F_%H%M%S).XXXXXX")" || exit 1
 
 # Los argumentos pueden contener credenciales: se incluyen solo si se piden.
 CMD_COL='comm'
 [[ ${SHOW_ARGS:-0} == 1 ]] && CMD_COL=args
 
+# --- Parámetros ajustables con variables de entorno ---
 CGROUP_ROOT="${CGROUP_ROOT:-/sys/fs/cgroup}"
 CGROUP_SCOPE="${CGROUP_SCOPE:-$CGROUP_ROOT}"   # acota a un subarbol si no necesitas todo
 CGROUP_DEPTH="${CGROUP_DEPTH:-6}"              # profundidad maxima del recorrido
@@ -1447,7 +1803,9 @@ budget() {
   echo "$left"
 }
 
+# Imprime el encabezado de cada sección del reporte
 section() { printf '\n===== %s =====\n' "$1"; }
+# Ejecuta un comando con timeout y presupuesto de tiempo; avisa si se omitió, expiró o falló
 run() {
   section "$1"
   local t; t=$(budget "$MAX_SECS")
@@ -1461,6 +1819,7 @@ run() {
   esac
 }
 
+# Elige la variante de vmstat: -y omite la línea acumulada desde el boot; sin -y la descarta con awk
 vmstat_cmd() {
   if vmstat -y 1 1 >/dev/null 2>&1; then
     echo 'vmstat -y 1 5'
@@ -1470,6 +1829,7 @@ vmstat_cmd() {
   fi
 }
 
+# Foto de nr_periods y nr_throttled de cada cpu.stat bajo CGROUP_SCOPE, con timeout
 throttle_snapshot() {
   # El timeout cubre el pipeline completo: recorrido y lectura de cada cpu.stat.
   local t; t=$(budget "$SNAP_SECS")
@@ -1484,6 +1844,7 @@ throttle_snapshot() {
   ' _ "$CGROUP_SCOPE" "$CGROUP_DEPTH"
 }
 
+# Toma dos fotos con 10 s de diferencia y reporta qué cgroups aumentaron su throttling
 throttle_delta() {
   section 'cgroups con throttling (ventana de 10 s)'
   if [[ -f $CGROUP_ROOT/cgroup.controllers ]]; then
@@ -1521,6 +1882,7 @@ throttle_delta() {
       <(printf '%s\n' "$before") <(printf '%s\n' "$after")
 }
 
+# Mide procesos/threads creados por segundo con el contador "processes" de /proc/stat
 forks_rate() {
   section 'procesos/threads creados por segundo'
   local a b
@@ -1530,6 +1892,7 @@ forks_rate() {
   echo "$(( (b - a) / 5 )) forks/s"
 }
 
+# Lee los contadores de thermal throttling del CPU (Intel en bare metal)
 thermal() {
   section 'thermal throttling (Intel, contadores desde el boot)'
   local f found=0
@@ -1541,25 +1904,43 @@ thermal() {
   (( found )) || echo 'no expuesto (VM, AMD/ARM o sin soporte)'
 }
 
+# --- Ejecución: cada sección sale por pantalla y se guarda en el log (tee) ---
 {
+  # Contexto: fecha, host, kernel y CPUs lógicos
   run 'date; hostname; uname -r; nproc'
+  # Load average (1, 5, 15 min) y su versión cruda
   run 'uptime; cat /proc/loadavg'
+  # PSI de CPU: ¿hubo tasks esperando CPU? (saturación)
   run 'cat /proc/pressure/cpu'
+  # PSI de I/O: confirma o descarta espera de disco
   run 'cat /proc/pressure/io'
+  # Últimos 30 mensajes del kernel: errores, lockups, thermal, OOM
   run 'dmesg -T | tail -30'
+  # Run queue (r), tasks bloqueadas (b), context switches (cs) y reparto de CPU
   run "$(vmstat_cmd)"
+  # Segunda muestra de top (la primera no es confiable), primeras 35 líneas
   run "top -b -d 2 -n 2 -w 200 | awk '/^top -/{n++} n==2' | awk 'NR<=35'"
+  # Uso por CPU lógico durante 5 s: detecta un core saturado
   run 'mpstat -P ALL 1 5'
+  # Softirqs por tipo y por CPU durante 2 s
   run 'mpstat -I SCPU -P ALL 1 2'
+  # CPU por proceso durante 5 s (incluye %wait)
   run 'pidstat -u 1 5'
+  # Context switches voluntarios e involuntarios por proceso
   run 'pidstat -w 1 3'
+  # Top 20 por %CPU; con SHOW_ARGS=1 incluye la command line completa
   run "ps -eo pid,ppid,user,stat,ni,psr,%cpu,%mem,etime,time,$CMD_COL --sort=-%cpu | awk 'NR<=20'"
+  # Procesos en estado D (espera no interrumpible) y dónde esperan (wchan)
   run "ps -eo state,pid,user,wchan:32,$CMD_COL | awk '\$1 ~ /^D/'"
+  # Creación de procesos por segundo
   forks_rate
+  # Throttling por cgroup en una ventana de 10 s
   throttle_delta
+  # Thermal throttling del CPU
   thermal
 } | tee "$OUT"
 
+# Indica dónde quedó el log
 printf '\nEvidencia: %s\n' "$OUT"
 ```
 
@@ -1579,6 +1960,9 @@ printf '\nEvidencia: %s\n' "$OUT"
 ### Lab 1: un core saturado
 
 ```bash
+# === Título: Lab 1: un core saturado ===
+
+# 1 worker de CPU fijado (--taskset) al CPU 0 durante 120 s: satura un solo core
 stress-ng --cpu 1 --taskset 0 -t 120s
 ```
 
@@ -1595,6 +1979,9 @@ stress-ng --cpu 1 --taskset 0 -t 120s
 ### Lab 2: saturación total
 
 ```bash
+# === Título: Lab 2: saturación total ===
+
+# Lanza 3 workers de CPU por cada CPU lógico durante 120 s: más trabajo que capacidad
 stress-ng --cpu $(( $(nproc) * 3 )) -t 120s
 ```
 
@@ -1611,6 +1998,9 @@ stress-ng --cpu $(( $(nproc) * 3 )) -t 120s
 ### Lab 3: context switches
 
 ```bash
+# === Título: Lab 3: context switches ===
+
+# 4 workers que provocan context switches continuos durante 120 s
 stress-ng --switch 4 -t 120s
 ```
 
@@ -1626,6 +2016,9 @@ stress-ng --switch 4 -t 120s
 ### Lab 4: fork storm
 
 ```bash
+# === Título: Lab 4: fork storm ===
+
+# 4 workers que crean y terminan procesos sin parar durante 120 s
 stress-ng --fork 4 -t 120s
 ```
 
@@ -1641,6 +2034,9 @@ stress-ng --fork 4 -t 120s
 ### Lab 5: presión de I/O
 
 ```bash
+# === Título: Lab 5: presión de I/O ===
+
+# 4 workers que escriben y leen disco durante 120 s (opcional: agrega --hdd-bytes 256M para acotar el tamaño)
 stress-ng --hdd 4 -t 120s
 ```
 
@@ -1657,12 +2053,18 @@ stress-ng --hdd 4 -t 120s
 ### Lab 6: throttling por cgroup
 
 ```bash
+# === Título: Lab 6: throttling por cgroup (paso 1) ===
+
+# Lanza stress-ng como unidad transitoria "lab-throttle" con tope de 20% de un CPU
 sudo systemd-run --unit=lab-throttle -p CPUQuota=20% stress-ng --cpu 1 -t 120s
 ```
 
 En otra terminal (cgroup v2):
 
 ```bash
+# === Título: Lab 6: throttling por cgroup (paso 2) ===
+
+# Observa cómo crecen nr_periods y nr_throttled del cgroup (cgroup v2), cada 1 s
 watch -n 1 cat /sys/fs/cgroup/system.slice/lab-throttle.service/cpu.stat
 ```
 
@@ -1678,10 +2080,16 @@ watch -n 1 cat /sys/fs/cgroup/system.slice/lab-throttle.service/cpu.stat
 ### Lab 7: zombie controlado
 
 ```bash
+# === Título: Lab 7: zombie controlado ===
+
+# Crea un hijo que termina al instante mientras el padre no hace wait(): queda zombie 60 s
 python3 -c '
 import os, time
+# fork() devuelve 0 en el proceso hijo
 if os.fork() == 0:
+    # El hijo termina de inmediato y queda como zombie hasta que el padre lo recoja
     os._exit(0)
+# El padre duerme 60 s sin recoger al hijo
 time.sleep(60)
 '
 ```
@@ -1794,47 +2202,70 @@ Los comandos de análisis (`uptime`, `top`, `ps`, `mpstat`, `pidstat`) son prác
 ## 28. Cheatsheet
 
 ```bash
+# === Título: Cheatsheet de comandos por pregunta de diagnóstico ===
+
 # --- ¿Hay problema? ---
+# Load average
 uptime
+# CPUs lógicos (denominador)
 nproc
+# Presión de CPU del sistema
 cat /proc/pressure/cpu
 
 # --- ¿Es CPU? ¿De qué tipo? ---
+# Reparto us/sy/wa/si/st y procesos principales
 top
+# Run queue, context switches y reparto de CPU
 vmstat 1 5
 
 # --- ¿Qué core? ---
+# Uso por CPU lógico, 5 muestras de 1 s
 mpstat -P ALL 1 5
 
 # --- ¿Qué proceso? ---
+# CPU por proceso con command line completa
 pidstat -u -l 1 5
+# Top por %CPU (promedio de vida del proceso)
 ps -eo pid,user,stat,%cpu,time,args --sort=-%cpu | head
 
 # --- ¿Qué thread? ---
+# Threads de un proceso en vivo
 top -H -p <PID>
+# CPU por thread durante 5 s
 pidstat -t -p <PID> 1 5
 
 # --- ¿Está esperando CPU? ---
+# Columna %wait: tiempo listo para correr sin CPU
 pidstat -u -p <PID> 1                 # columna %wait
+# nvcswch/s: lo desalojan por competencia de CPU
 pidstat -w -p <PID> 1                 # nvcswch/s
 
 # --- ¿Es I/O disfrazado? ---
+# Tasks en estado D y dónde esperan
 ps -eo state,pid,wchan:32,args | awk '$1 ~ /^D/'
+# Presión de I/O
 cat /proc/pressure/io
+# Latencia y cola de los discos
 iostat -xz 1 5
 
 # --- ¿Es throttling? ---
+# cgroup del proceso
 cat /proc/<PID>/cgroup
+# Contadores de periodos y de periodos frenados
 grep -E 'nr_periods|nr_throttled' /sys/fs/cgroup/<ruta>/cpu.stat
 
 # --- ¿Son interrupciones? ---
+# Softirqs por tipo y por CPU
 mpstat -I SCPU -P ALL 1 5
 
 # --- ¿Qué función? ---
+# Funciones más calientes del proceso, en vivo
 sudo perf top -p <PID>
 
 # --- ¿Qué pasó antes? ---
+# CPU histórico del día
 sar -u
+# Load y run queue histórico del día
 sar -q
 ```
 
